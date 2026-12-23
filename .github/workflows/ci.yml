@@ -1,0 +1,55 @@
+# Tests on Windows, macOS and Linux. A tag such as v0.1.0 also makes a draft release with downloads.
+name: ci
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      EXE: ${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+      CARGO_PROFILE_RELEASE_LTO: thin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --locked
+      - run: node scripts/licences.mjs
+      - run: cargo build --locked --release
+      - shell: bash
+        run: mkdir out && cp "target/release/lanewarden$EXE" LICENSE README.md THIRD-PARTY.txt out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lanewarden-${{ runner.os }}-${{ runner.arch }}
+          path: out/
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to make the draft release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - run: |
+          chmod +x lanewarden-*/lanewarden* # uploading drops this mark
+          for d in lanewarden-*/; do
+            d=${d%/}
+            case $d in *Windows*) (cd "$d" && zip -qr "../$d.zip" .) ;; *) tar -czf "$d.tar.gz" -C "$d" . ;; esac
+          done
+          sha256sum lanewarden-*.zip lanewarden-*.tar.gz > checksums.txt
+          gh release create "$TAG" --draft --title "$TAG" lanewarden-*.zip lanewarden-*.tar.gz checksums.txt

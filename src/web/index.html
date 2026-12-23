@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LaneWarden</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23c8371e'/%3E%3Cpath d='M4 5h8M4 8h8M4 11h5' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-name="LaneWarden">
+<header>
+  <strong id="brand">LaneWarden</strong>
+  <label id="project-box" hidden>Project <select id="project"></select></label>
+  <span class="grow"></span>
+  <span id="live" role="status"></span>
+</header>
+
+<main id="sign-in" hidden>
+  <h1>Open the board</h1>
+  <p id="sign-in-text"></p>
+</main>
+
+<main id="board" hidden>
+  <section id="first" hidden></section>
+  <div id="project-view">
+  <section id="waiting" aria-live="polite" hidden>
+    <h1></h1>
+    <div id="requests"></div>
+  </section>
+
+  <dl id="figures"></dl>
+
+  <section>
+    <div class="title"><h2>Agents</h2><label class="check"><input type="checkbox" id="finished"> Show finished</label></div>
+    <div class="wide"><table class="stack" id="agents">
+      <thead><tr><th>Status</th><th>Task</th><th>Agent</th><th>Person</th><th>Branch</th><th class="number">Claims</th><th class="number">Est. cost</th><th>Last seen</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="empty" id="no-agents" hidden>No agents yet. Run <code>lanewarden init</code> in your project, then start Claude Code or Codex there.</p>
+  </section>
+
+  <div class="columns">
+    <section>
+      <div class="title"><h2>Claims</h2></div>
+      <div class="wide"><table class="stack" id="claims">
+        <thead><tr><th>File or task</th><th>Held by</th><th>Free in</th><th><span class="hidden">Action</span></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <p class="empty" id="no-claims" hidden>Nothing is claimed. Files are claimed by themselves when an agent edits them.</p>
+    </section>
+    <section>
+      <div class="title"><h2>Activity</h2><label><span class="hidden">Show activity from</span><select id="filter"><option value="">Everyone</option></select></label></div>
+      <ol id="activity"></ol>
+      <p class="empty" id="no-activity" hidden>Nothing has happened yet.</p>
+    </section>
+  </div>
+  </div>
+  <footer>Costs are estimates at API list prices. A subscription is billed differently. This board prevents accidents. It is not a security sandbox.</footer>
+</main>
+
+<dialog id="dialog"><form method="dialog"><button class="quiet close" aria-label="Close">Close</button></form><div id="dialog-body"></div></dialog>
+<noscript>This page needs JavaScript.</noscript>
+<script src="/app.js"></script>
+</body>
+</html>

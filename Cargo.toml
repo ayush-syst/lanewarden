@@ -1,0 +1,26 @@
+[package]
+name = "lanewarden"
+description = "One board for Claude Code and Codex: see, separate and review every coding agent"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+hex = "0.4"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros"] }
+toml_edit = "0.23"
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"

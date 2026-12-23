@@ -1,0 +1,18 @@
+name: Pilot team
+description: Your team wants to try the shared board
+labels: [pilot]
+body:
+  - type: markdown
+    attributes:
+      value: "This page is public. Do not write your email address or company secrets here. We answer in this issue and agree on a private way to talk."
+  - type: dropdown
+    id: size
+    attributes:
+      label: How many developers are on your team?
+      options: ["1", 2 to 5, 6 to 10, 11 to 20, More than 20]
+    validations: { required: true }
+  - type: textarea
+    id: problem
+    attributes:
+      label: When did agents last get in each other's way?
+    validations: { required: true }

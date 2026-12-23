@@ -1,0 +1,19 @@
+name: Idea
+description: Something you miss
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong the last time you needed this?
+      description: A real example helps more than a solution.
+    validations: { required: true }
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do about it today?
+  - type: dropdown
+    id: agents
+    attributes:
+      label: How many agents run at the same time on a busy day?
+      options: ["1", 2 to 3, 4 to 10, More than 10]
