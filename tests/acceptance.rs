@@ -91,6 +91,21 @@ fn a03_a_claimed_file_blocks_the_other_tool_everywhere() {
     assert_eq!(a.bash("echo x > src/cart.ts").decision(), "none", "the holder can");
 }
 
+/// Git reports the real folder, the coding tool reports the name it was opened with. On a Mac even `/tmp` is a link.
+#[test]
+fn a03_a_project_opened_through_a_linked_folder_is_protected_too() {
+    let w = World::new();
+    let link = w.link("linked", &w.repo);
+    let (a, b) = (w.agent("claude", "a").at(&link), w.agent("codex", "b"));
+    assert_eq!(a.edit("src/cart.ts").decision(), "none");
+    assert_eq!(b.edit("src/cart.ts").decision(), "deny", "claimed through the link");
+    assert_eq!(b.edit("src/new/deep.ts").decision(), "none");
+    assert_eq!(a.edit("src/new/deep.ts").decision(), "deny", "also a file that does not exist yet");
+    assert_eq!(a.bash("echo x > src/new/deep.ts").decision(), "deny", "also in a shell command");
+    assert_eq!(a.edit("../elsewhere.ts").decision(), "none");
+    assert_eq!(b.edit("elsewhere.ts").decision(), "none", "a file outside the project is not claimed");
+}
+
 #[test]
 fn a03_warn_mode_warns_instead_of_blocking() {
     let w = World::new();
@@ -585,6 +600,9 @@ fn a07_team_secret_paths_count_for_the_read_tool() {
     let read = |f: &str| a.send("PreToolUse", json!({"tool_name": "Read", "tool_input": {"file_path": w.repo.join(f)}, "tool_use_id": "1"}));
     assert_eq!(read("private/x.txt").decision(), "deny", "nobody has said yes yet");
     assert_eq!(read("src/cart.ts").decision(), "none");
+    let linked = a.clone().at(&w.link("linked", &w.repo.join("src")));
+    let r = linked.send("PreToolUse", json!({"tool_name": "Read", "tool_input": {"file_path": w.repo.join("private/x.txt")}, "tool_use_id": "1"}));
+    assert_eq!(r.decision(), "deny", "also when a subfolder was opened through a link");
 }
 
 #[test]

@@ -64,6 +64,16 @@ impl World {
         w
     }
 
+    /// Another name for a folder. Windows makes this kind of link without special rights.
+    pub fn link(&self, name: &str, to: &Path) -> PathBuf {
+        let link = self.tmp.path().join(name);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, &link).unwrap();
+        #[cfg(windows)]
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(to).output().unwrap().status.success());
+        link
+    }
+
     pub fn cmd(&self, dir: &Path) -> Command {
         let mut c = Command::new(&*BIN);
         c.current_dir(dir).env("LANEWARDEN_HOME", self.tmp.path().join("home")).env("CLAUDE_CONFIG_DIR", self.tmp.path().join("claude")).env("CODEX_HOME", self.tmp.path().join("codex"));

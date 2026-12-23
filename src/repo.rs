@@ -63,18 +63,8 @@ impl Repo {
     pub fn relative(&self, cwd: &Path, path: &str) -> Option<String> {
         let full = lexical(&cwd.join(unix_drive(path)));
         let root = lexical(&self.root);
-        let (mut f, mut r) = (full.components(), root.components());
-        loop {
-            match (f.clone().next(), r.next()) {
-                (_, None) => break,
-                (Some(a), Some(b)) if same(a, b) => {
-                    f.next();
-                }
-                _ => return None,
-            }
-        }
-        let rel: Vec<String> = f.map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-        if rel.is_empty() { Some("**".into()) } else { Some(rel.join("/")) }
+        // Git reports the real folder, but a coding tool may have opened the project through a link.
+        inside(&full, &root).or_else(|| inside(&real(&full), &real(&root)))
     }
 
     /// Changed and new files that are not committed yet.
@@ -137,6 +127,26 @@ fn lexical(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// The path without links. The last parts may not exist yet.
+pub fn real(path: &Path) -> PathBuf {
+    path.ancestors().find_map(|a| Some(a.canonicalize().ok()?.join(path.strip_prefix(a).ok()?))).unwrap_or_else(|| path.into())
+}
+
+fn inside(full: &Path, root: &Path) -> Option<String> {
+    let (mut f, mut r) = (full.components(), root.components());
+    loop {
+        match (f.clone().next(), r.next()) {
+            (_, None) => break,
+            (Some(a), Some(b)) if same(a, b) => {
+                f.next();
+            }
+            _ => return None,
+        }
+    }
+    let rel: Vec<String> = f.map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    if rel.is_empty() { Some("**".into()) } else { Some(rel.join("/")) }
 }
 
 fn same(a: Component, b: Component) -> bool {

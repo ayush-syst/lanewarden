@@ -39,7 +39,7 @@ fn answer(vendor: &str, v: &Value) -> Option<Value> {
     }
     // Reading files is the most common step, so ordinary reads leave before any other work.
     // A team's own rules can name more files, so with those every read is checked.
-    if matches!(event, "PreToolUse" | "PostToolUse") && text(v, "tool_name") == "Read" && !cwd.ancestors().any(|d| d.join(".lanewarden.json").exists()) && policy::check_read(&Default::default(), &text(&v["tool_input"], "file_path").replace('\\', "/")) == Verdict::Allow {
+    if matches!(event, "PreToolUse" | "PostToolUse") && text(v, "tool_name") == "Read" && !crate::repo::real(&cwd).ancestors().any(|d| d.join(".lanewarden.json").exists()) && policy::check_read(&Default::default(), &text(&v["tool_input"], "file_path").replace('\\', "/")) == Verdict::Allow {
         return None;
     }
     let repo = Repo::find(&cwd)?;
