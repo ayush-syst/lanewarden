@@ -35,7 +35,7 @@ You need [Git](https://git-scm.com). Then choose one way to install it.
 cargo install --locked --git https://github.com/ayush-syst/lanewarden
 ```
 
-**Without Rust:** download the file for your system from the [releases page](https://github.com/ayush-syst/lanewarden/releases). Unpack it and put `lanewarden` in a folder that is on your PATH. The programs are not signed yet, so Windows and macOS may warn you. `checksums.txt` lets you check that the file is the right one.
+**Without Rust:** download the file for your system from the [releases page](https://github.com/ayush-syst/lanewarden/releases). There is one for Windows (x64), Mac (Apple chip) and Linux (x64). For other computers, use Rust. Unpack it and put `lanewarden` in a folder that is on your PATH. The programs are not signed yet, so Windows and macOS may warn you. `checksums.txt` lets you check that the file is the right one.
 
 Then connect a project:
 
@@ -89,7 +89,7 @@ The team server adds invites, roles and one dashboard for everyone. It is a sepa
 - Costs are estimates at API list prices. A subscription is billed differently.
 - A test result that is not certain is shown as "not recorded", not as passed. This happens with `npm test | tail`, for example.
 - It adds about 0.2 seconds around each edit and 0.06 seconds to other commands (measured on one Windows laptop).
-- Tested on Windows with Claude Code 2.1.357 and Codex 0.180.0. On Linux only our own tests were run, not yet the real Claude Code and Codex. Mac is not tested yet.
+- Tested on Windows with Claude Code 2.1.357 and Codex 0.180.0. On Mac and Linux our own tests pass, but the real Claude Code and Codex were not tried there yet. If you try it, please [tell us](https://github.com/ayush-syst/lanewarden/issues/new/choose).
 
 ## Settings
 

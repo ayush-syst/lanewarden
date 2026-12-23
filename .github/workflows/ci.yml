@@ -27,7 +27,7 @@ jobs:
       - run: node scripts/licences.mjs
       - run: cargo build --locked --release
       - shell: bash
-        run: mkdir out && cp "target/release/lanewarden$EXE" LICENSE README.md THIRD-PARTY.txt out/
+        run: mkdir out && cp "target/release/lanewarden$EXE" LICENSE README.md THIRD-PARTY.txt out/ && "out/lanewarden$EXE" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lanewarden-${{ runner.os }}-${{ runner.arch }}
