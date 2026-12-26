@@ -1,0 +1,44 @@
+# Installs the public release like a new user: from the releases page, and with Rust.
+# It runs after a release is published. You can also start it by hand.
+name: published
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/new-user-test.mjs public
+      - name: The real Claude Code and the real Codex, with pretend AI models
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH" # `lanewarden init` looks for both tools
+          export CLAUDE_BIN="$RUNNER_TEMP/tools/node_modules/@anthropic-ai/claude-code/bin/claude.exe" # this name on every system
+          [ "$RUNNER_OS" = Windows ] && export LANEWARDEN_BIN="$LOCALAPPDATA/Programs/lanewarden/lanewarden.exe" || export LANEWARDEN_BIN=/usr/local/bin/lanewarden
+          node scripts/real-tools-test.mjs "$RUNNER_TEMP/tools/node_modules/@openai/codex/bin/codex.js"
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: node scripts/new-user-test.mjs cargo

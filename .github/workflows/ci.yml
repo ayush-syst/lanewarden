@@ -1,12 +1,19 @@
-# Tests on Windows, macOS and Linux. A tag such as v0.1.0 also makes a draft release with downloads.
+# Tests every change on Windows, macOS and Linux. A tag such as v0.1.0 also makes a draft release.
+# The files of a release are exactly the packages that were installed and tested here.
 name: ci
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  CARGO_PROFILE_RELEASE_STRIP: "true"
+  CARGO_PROFILE_RELEASE_LTO: thin
+  # Without this, a new Windows computer asks for extra files from Microsoft.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 jobs:
   test:
     strategy:
@@ -14,10 +21,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       EXE: ${{ matrix.os == 'windows-latest' && '.exe' || '' }}
-      CARGO_PROFILE_RELEASE_STRIP: "true"
-      CARGO_PROFILE_RELEASE_LTO: thin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,16 +32,50 @@ jobs:
       - run: cargo test --locked
       - run: node scripts/licences.mjs
       - run: cargo build --locked --release
-      - shell: bash
-        run: mkdir out && cp "target/release/lanewarden$EXE" LICENSE README.md THIRD-PARTY.txt out/ && "out/lanewarden$EXE" --version
+      - name: Pack
+        shell: bash
+        run: |
+          mkdir kit package
+          cp "target/release/lanewarden$EXE" LICENSE README.md THIRD-PARTY.txt kit/
+          cd package
+          name="lanewarden-$RUNNER_OS-$RUNNER_ARCH"
+          if [ "$RUNNER_OS" = Windows ]; then "$SYSTEMROOT/System32/tar.exe" -a -cf "$name.zip" -C ../kit .; else COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" -C ../kit .; fi
+          if command -v sha256sum; then sha256sum lanewarden-* > checksums.txt; else shasum -a 256 lanewarden-* > checksums.txt; fi
+          cat checksums.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lanewarden-${{ runner.os }}-${{ runner.arch }}
-          path: out/
+          name: package-${{ runner.os }}
+          path: package/
           if-no-files-found: error
+      - name: Install it and use it like a new user
+        run: node scripts/new-user-test.mjs package
+      - name: The real Claude Code and the real Codex, with pretend AI models
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/tools" @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH" # `lanewarden init` looks for both tools
+          export CLAUDE_BIN="$RUNNER_TEMP/tools/node_modules/@anthropic-ai/claude-code/bin/claude.exe" # this name on every system
+          LANEWARDEN_BIN="target/release/lanewarden$EXE" node scripts/real-tools-test.mjs "$RUNNER_TEMP/tools/node_modules/@openai/codex/bin/codex.js"
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup update stable && rustup default stable
+      - name: Install this version with Rust and use it like a new user
+        shell: bash
+        run: node scripts/new-user-test.mjs cargo "file://$([ "$RUNNER_OS" = Windows ] && echo /)$(pwd -W 2>/dev/null || pwd)"
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, rust]
     runs-on: ubuntu-latest
     permissions:
       contents: write # to make the draft release
@@ -46,10 +86,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       - run: |
-          chmod +x lanewarden-*/lanewarden* # uploading drops this mark
-          for d in lanewarden-*/; do
-            d=${d%/}
-            case $d in *Windows*) (cd "$d" && zip -qr "../$d.zip" .) ;; *) tar -czf "$d.tar.gz" -C "$d" . ;; esac
-          done
-          sha256sum lanewarden-*.zip lanewarden-*.tar.gz > checksums.txt
+          cat package-*/checksums.txt > checksums.txt
+          mv package-*/lanewarden-* .
+          sha256sum -c checksums.txt
           gh release create "$TAG" --draft --title "$TAG" lanewarden-*.zip lanewarden-*.tar.gz checksums.txt

@@ -27,17 +27,64 @@ When Codex tried to edit the claimed file, it was told:
 
 ## Start
 
-You need [Git](https://git-scm.com). Then choose one way to install it.
+You need [Git](https://git-scm.com) 2.31 or newer, and Claude Code 2.1.139 or newer or Codex. Then choose your system and paste the lines into a terminal.
 
-**With Rust** ([get Rust](https://rustup.rs)):
+### Mac with an Apple chip
+
+```sh
+curl -fLO https://github.com/ayush-syst/lanewarden/releases/latest/download/lanewarden-macOS-ARM64.tar.gz
+curl -fLO https://github.com/ayush-syst/lanewarden/releases/latest/download/checksums.txt
+shasum -a 256 --ignore-missing -c checksums.txt
+```
+
+The last line must say `OK`. Then put the program where your terminal finds it. It asks for your Mac password:
+
+```sh
+tar -xzf lanewarden-macOS-ARM64.tar.gz ./lanewarden
+sudo mkdir -p /usr/local/bin
+sudo mv lanewarden /usr/local/bin/
+lanewarden --version
+```
+
+### Windows
+
+In PowerShell:
+
+```powershell
+curl.exe -fLO https://github.com/ayush-syst/lanewarden/releases/latest/download/lanewarden-Windows-X64.zip
+curl.exe -fLO https://github.com/ayush-syst/lanewarden/releases/latest/download/checksums.txt
+if ((Get-Content checksums.txt) -match (Get-FileHash lanewarden-Windows-X64.zip).Hash) { "OK" } else { "WRONG FILE" }
+```
+
+The last line must say `OK`. Then unpack the program and tell Windows where it is:
+
+```powershell
+$folder = "$env:LOCALAPPDATA\Programs\lanewarden"
+Expand-Archive lanewarden-Windows-X64.zip $folder -Force
+[Environment]::SetEnvironmentVariable("Path", "$([Environment]::GetEnvironmentVariable('Path', 'User'));$folder", "User")
+```
+
+Open a **new** terminal, so that it knows the new folder. `lanewarden --version` must answer there.
+
+### Linux, a Mac with an Intel chip, or another computer
+
+On Linux (x64, Ubuntu 24.04 or as new), do the same as on a Mac, with `lanewarden-Linux-X64.tar.gz` and `sha256sum` instead of `shasum -a 256`.
+
+On other computers, build it with [Rust](https://rustup.rs). Rust also needs a C compiler. On a Mac you get it with `xcode-select --install`, and on Windows the Rust installer offers it.
 
 ```sh
 cargo install --locked --git https://github.com/ayush-syst/lanewarden
 ```
 
-**Without Rust:** download the file for your system from the [releases page](https://github.com/ayush-syst/lanewarden/releases). There is one for Windows (x64), Mac (Apple chip) and Linux (x64). For other computers, use Rust. Unpack it and put `lanewarden` in a folder that is on your PATH. The programs are not signed yet, so Windows and macOS may warn you. `checksums.txt` lets you check that the file is the right one.
+### If your computer warns you
 
-Then connect a project:
+The programs are not signed yet. With the lines above, a Mac and most Windows computers show no warning. If you download with a browser:
+
+- **Mac:** it says that it cannot check the program. Open **System Settings**, then **Privacy & Security**, and press **Open Anyway**. Do this only when the check above said `OK`.
+- **Windows:** if you see "Windows protected your PC", press **More info**, then **Run anyway**. Do this only when the check above said `OK`.
+- **Windows with Smart App Control:** it can block programs that are not signed, and it has no "run anyway". We do not advise you to switch it off for LaneWarden.
+
+### Connect a project
 
 ```sh
 cd your-project
@@ -48,14 +95,16 @@ Start a new Claude Code or Codex session in that project. It shows up by itself.
 
 **Codex users:** type `/hooks` once and allow the LaneWarden hooks. Codex skips them until you do.
 
-Is something wrong? Run `lanewarden doctor`. To remove it, run `lanewarden uninstall`. Your own settings stay.
+**Git worktrees:** after you add one, run `lanewarden init` again. It connects all of them.
+
+Is something wrong? Run `lanewarden doctor`. It says what to do. To disconnect a project, run `lanewarden uninstall` in it. Your own settings stay. To remove the program, delete the file.
 
 ## What it does
 
 | | |
 |---|---|
 | **Board** | Every session with tool, person, branch, task, status and estimated cost. `lanewarden status` or `lanewarden dashboard` |
-| **Claims** | A file is claimed when an agent first edits it, also across Git worktrees. The claim ends with the session, or after 30 quiet minutes. |
+| **Claims** | A file is claimed when an agent first edits it, also across connected Git worktrees. The claim ends with the session, or after 30 quiet minutes. |
 | **Warnings** | An agent is told at the start if its task touches claimed files or looks like another agent's task. |
 | **Approvals** | Push, merge, delete, publish, posting on GitHub and reading key files wait for a person. A yes counts once, for that exact command in that folder. |
 | **Handoff** | `lanewarden takeover c-4543 --with codex` continues the work in another tool, with the task, plan, changes, tests and claims. |
@@ -78,7 +127,11 @@ The team server adds invites, roles and one dashboard for everyone. It is a sepa
 ## What leaves your computer
 
 - **Used alone:** nothing. The board is in your project's `.git/lanewarden` folder.
-- **With a team board:** file names, instructions to agents, commands, the end of test output, plans, summaries, branch names, your Git name and the computer's name.
+- **With a team board:**
+  - who and where: your Git name, the computer's name, the project's Git address and name, branch names, commit numbers, a code for the worktree
+  - the agents: tool and model names, session numbers, token counts and cost, version numbers
+  - the work: instructions to agents, file names, steps, commands, claims, approvals, test results, the end of test output, plans, summaries, notes
+  - once, when you join: the code from the invite link
 - **Code:** only in a handoff, when there is work that is not committed.
 - Passwords and keys that it recognises are removed before anything is stored or sent. It cannot recognise every secret.
 
@@ -88,8 +141,8 @@ The team server adds invites, roles and one dashboard for everyone. It is a sepa
 - If the tool or the team server fails, your agents continue without it and you see a warning. `lanewarden config strict true` stops edits instead.
 - Costs are estimates at API list prices. A subscription is billed differently.
 - A test result that is not certain is shown as "not recorded", not as passed. This happens with `npm test | tail`, for example.
-- It adds about 0.2 seconds around each edit and 0.06 seconds to other commands (measured on one Windows laptop).
-- Tested on Windows with Claude Code 2.1.357 and Codex 0.180.0. On Mac and Linux our own tests pass, but the real Claude Code and Codex were not tried there yet. If you try it, please [tell us](https://github.com/ayush-syst/lanewarden/issues/new/choose).
+- It takes a moment around each edit: about 0.7 seconds on one Windows laptop, and less on a Mac. Git is slow to start on Windows.
+- Tested with the real Claude Code 2.1.357 and Codex 0.180.0 on Windows, on a Mac with an Apple chip and on Linux. The Mac and Linux tests, and part of the Windows tests, ran on GitHub's computers. The AI answers were pretend ones, so no long real session was tested. If something is odd, please [tell us](https://github.com/ayush-syst/lanewarden/issues/new/choose).
 
 ## Settings
 
@@ -110,6 +163,7 @@ Only people can change settings. Agents are stopped.
 ```sh
 cargo test                                         # all tests
 node scripts/demo.mjs                              # a board with pretend agents
+node scripts/new-user-test.mjs public --here       # installs the public release and uses it like a new user
 node scripts/real-tools-test.mjs <path to codex>   # the real Claude Code and Codex, with a pretend model
 node scripts/licences.mjs                          # checks the licences of everything it uses
 ```

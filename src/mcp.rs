@@ -65,7 +65,7 @@ fn tools() -> Value {
 }
 
 fn call(name: &str, a: &Value) -> Result<String> {
-    let repo = Repo::find(&std::env::current_dir()?).context("This folder is not a Git repo.")?;
+    let repo = Repo::open(&std::env::current_dir()?)?;
     let config = Config::load(&repo).context("LaneWarden is not set up in this repo. A person can run `lanewarden init`.")?;
     let link = Link::open(&repo, &config)?;
     let list = |k: &str| -> Vec<String> { a[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect() };

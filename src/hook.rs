@@ -8,7 +8,7 @@ use crate::link::{Config, Link, rules};
 use crate::repo::Repo;
 use crate::usage;
 use anyhow::Result;
-use crate::policy::{self, Verdict};
+use crate::policy::{self, Policy, Verdict};
 use crate::types::{ApprovalAction, Risk};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -42,13 +42,26 @@ fn answer(vendor: &str, v: &Value) -> Option<Value> {
     if matches!(event, "PreToolUse" | "PostToolUse") && text(v, "tool_name") == "Read" && !crate::repo::real(&cwd).ancestors().any(|d| d.join(".lanewarden.json").exists()) && policy::check_read(&Default::default(), &text(&v["tool_input"], "file_path").replace('\\', "/")) == Verdict::Allow {
         return None;
     }
-    let repo = Repo::find(&cwd)?;
+    let (repo, no_git) = match Repo::open(&cwd) {
+        Ok(r) => (r, None),
+        Err(e) => (Repo::without_git(&cwd)?, Some(e)),
+    };
     let config = Config::load(&repo)?;
-    let hook = Hook { vendor, event, v, cwd, repo, config, session };
-    match hook.run() {
-        Ok(out) => out,
-        Err(e) => hook.failed(e),
+    let (rules, problem) = match rules(&repo) {
+        Ok(r) => (r, None),
+        Err(e) => (Policy::default(), Some(format!("LaneWarden: {e:#}."))),
+    };
+    let hook = Hook { vendor, event, v, cwd, repo, config, session, rules, problem };
+    let mut out = match no_git {
+        Some(e) => Err(e),
+        None => hook.run(),
     }
+    .unwrap_or_else(|e| hook.failed(e));
+    if let (Some(p), "SessionStart" | "UserPromptSubmit") = (&hook.problem, event) {
+        let o = out.get_or_insert_with(|| json!({}));
+        o["systemMessage"] = json!(format!("{}\n{p}", text(o, "systemMessage")).trim());
+    }
+    out
 }
 
 struct Hook<'a> {
@@ -59,6 +72,9 @@ struct Hook<'a> {
     cwd: PathBuf,
     repo: Repo,
     config: Config,
+    rules: Policy,
+    /// What is wrong with the file that the rules come from.
+    problem: Option<String>,
 }
 
 /// What an agent is about to do.
@@ -90,7 +106,7 @@ impl Hook<'_> {
             key: format!("{}:{}", self.vendor, self.session),
             vendor: self.vendor.into(),
             model: self.v["model"].as_str().map(String::from),
-            host: std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default(),
+            host: crate::repo::computer(),
             branch: self.repo.branch.clone(),
             worktree: hex::encode(&Sha256::digest(self.repo.root.to_string_lossy().to_lowercase().as_bytes())[..6]),
             claim_minutes: self.config.claim_minutes,
@@ -188,7 +204,7 @@ impl Hook<'_> {
     }
 
     fn step(&self) -> Step {
-        let rules = rules(&self.repo);
+        let rules = &self.rules;
         let mut s = Step::default();
         let mut raw: Vec<String> = Vec::new();
         match self.tool() {
@@ -198,7 +214,7 @@ impl Hook<'_> {
             "Read" => {
                 let p = self.input("file_path");
                 let shown = self.repo.relative(&self.cwd, p).unwrap_or_else(|| p.replace('\\', "/"));
-                s.verdicts.push(policy::check_read(&rules, shown.trim_start_matches('/')));
+                s.verdicts.push(policy::check_read(rules, shown.trim_start_matches('/')));
                 s.detail = format!("read {shown}");
             }
             _ if self.is_shell() => {
@@ -206,7 +222,7 @@ impl Hook<'_> {
                 if let Some(why) = person_only(command) {
                     s.verdicts.push(Verdict::Deny { why });
                 }
-                let (verdicts, writes) = policy::check_command_parts(&rules, command, &|p| self.repo.relative(&self.cwd, p).is_some_and(|p| self.repo.root.join(p).is_dir()));
+                let (verdicts, writes) = policy::check_command_parts(rules, command, &|p| self.repo.relative(&self.cwd, p).is_some_and(|p| self.repo.root.join(p).is_dir()));
                 s.verdicts.extend(verdicts);
                 raw = writes;
                 raw.extend(patch_files(command)); // Codex sometimes sends its patches through the shell
@@ -225,7 +241,7 @@ impl Hook<'_> {
             if let Some(rel) = self.repo.relative(&self.cwd, p).filter(|r| !matches!(r.as_str(), "**" | "*")) {
                 // A `*` in a shell does not match names that start with a dot, such as `.git`.
                 let named: Vec<String> = rel.split('/').map(|n| if n == "**" { n.into() } else { n.strip_prefix('*').map_or(n.into(), |r| format!("x{r}")) }).collect();
-                s.verdicts.push(policy::check_write(&rules, &named.join("/")));
+                s.verdicts.push(policy::check_write(rules, &named.join("/")));
                 s.writes.push(rel);
             }
         }
@@ -267,6 +283,9 @@ impl Hook<'_> {
         let step = self.step();
         if let Some(Verdict::Deny { why }) = step.verdicts.iter().find(|v| matches!(v, Verdict::Deny { .. })) {
             return Ok(Some(decision("deny", why)));
+        }
+        if let Some(p) = self.problem.as_ref().filter(|_| self.config.strict && (!step.writes.is_empty() || self.wanted(&step.verdicts).is_some())) {
+            return Ok(Some(decision("deny", &format!("{p} Strict mode is on, so the step is blocked. Tell the person."))));
         }
         let mut warning = None;
         let files = self.tracked(&step.writes);
@@ -415,7 +434,7 @@ fn patch_files(patch: &str) -> Vec<String> {
 /// Commands that belong to people. An agent that runs them could approve its own requests or free someone else's files.
 fn person_only(command: &str) -> Option<String> {
     static OURS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)lanewarden(?:\.exe)?["']?\s+(?:--?\S+\s+)*["']?(approve|reject|release|config|init|uninstall|join|leave|dashboard|serve|claim|handoff|takeover|invite|hook|mcp|leads|packet\s.*--post)\b|[/\\]?lanewarden[/\\](?:board\.db|config\.json)|\.lanewarden[/\\]credentials|LANEWARDEN_HOME"#).expect("valid pattern")
+        Regex::new(r#"(?i)lanewarden(?:\.exe)?["']?[\s,]+(?:--?\S+\s+)*["']?(approve|reject|release|config|init|uninstall|join|leave|dashboard|serve|claim|handoff|takeover|invite|hook|mcp|leads|packet\s.*--post)\b|[/\\]?lanewarden[/\\](?:board\.db|config\.json)|\.lanewarden[/\\]credentials|LANEWARDEN_HOME"#).expect("valid pattern")
     });
     OURS.is_match(command).then(|| "Only a person can do this. Use the lanewarden tools instead (status, claim, release, update, handoff, takeover), or ask the person to run it.".into())
 }

@@ -112,7 +112,11 @@ enum Cmd {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    // Not `parse`: it ends with code 2 after a mistake, and for a coding tool that means "stop this step".
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        let _ = e.print();
+        std::process::exit(e.use_stderr().into())
+    });
     if let Cmd::Hook { vendor } = &cli.command {
         // Whatever goes wrong in here must not stop the coding tool, so a crash also ends quietly.
         std::panic::set_hook(Box::new(|e| eprintln!("lanewarden: {e}")));
@@ -126,12 +130,12 @@ fn main() {
 }
 
 fn here() -> Result<Repo> {
-    Repo::find(&std::env::current_dir()?).context("This folder is not a Git repo. Go to your project folder first.")
+    Repo::open(&std::env::current_dir()?)
 }
 
 fn ready() -> Result<(Repo, Config, Link)> {
     let repo = here()?;
-    let config = Config::load(&repo).context("Not set up in this repo yet. Run `lanewarden init`.")?;
+    let config = Config::need(&repo)?;
     let link = Link::open(&repo, &config)?;
     Ok((repo, config, link))
 }
@@ -200,11 +204,8 @@ fn run(cmd: Cmd) -> Result<()> {
             offer(&repo, &link, &agent)?;
             let say = format!("Continue the work of agent {agent}. First call the lanewarden tool takeover with from={agent} and your own agent_id. Read the packet, tell me in two sentences where it stands, then carry on with the next step.");
             say!("Starting {tool} to continue {agent}.");
-            let status = match std::process::Command::new(&tool).arg(&say).status() {
-                Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound => std::process::Command::new("cmd").args(["/c", &tool, &say]).status(),
-                other => other,
-            };
-            status.map(drop).with_context(|| format!("{tool} is not installed on this computer"))
+            let status = repo::tool(&tool, |program| std::process::Command::new(program).arg(&say).status());
+            status.map(drop).with_context(|| format!("{tool} was not found on this computer. {}", if tool == "codex" { setup::GET_CODEX } else { setup::GET_CLAUDE }))
         }
         Cmd::Packet { base, no_prompts, post } => {
             let (repo, _, link) = ready()?;
@@ -231,7 +232,7 @@ fn run(cmd: Cmd) -> Result<()> {
             }
             let (board, _) = link::open_local(&repo)?;
             let code = people::new_code(&board, Role::Owner, Some("local"))?;
-            serve::dashboard(board, repo.project(), port, move |url| {
+            serve::dashboard(board, link.project, port, move |url| {
                 let url = format!("{url}/#join={code}");
                 say!("Dashboard: {url}\nKeep this window open. Press Ctrl+C to stop.");
                 if !no_open {
@@ -243,20 +244,22 @@ fn run(cmd: Cmd) -> Result<()> {
             let repo = here()?;
             let (url, code) = link.split_once("/#join=").context("That is not an invite link. It looks like https://board.example.com/#join=...")?;
             let url = link::check_url(url)?;
-            let name = name.or_else(|| repo::git(&repo.root, &["config", "user.name"]).ok()).unwrap_or_default();
-            let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "computer".into());
-            let r = link::post(&url, "/v1/redeem", None, &json!({"code": code, "name": name, "device": device}))?;
-            link::save_token(&url, text(&r, "token"))?;
+            // Everything that can fail here comes before the link, which works only once, is used up.
             if Config::load(&repo).is_none() {
                 setup::init(&repo, true)?;
             }
-            Config { server: url.clone(), ..Config::load(&repo).unwrap_or_default() }.save(&repo)?;
+            let config = Config::need(&repo)?;
+            let name = name.or_else(|| repo::git(&repo.root, &["config", "user.name"]).ok()).unwrap_or_default();
+            let device = repo::computer();
+            let r = link::post(&url, "/v1/redeem", None, &json!({"code": code, "name": name, "device": device}))?;
+            link::save_token(&url, text(&r, "token"))?;
+            Config { server: url.clone(), ..config }.save(&repo)?;
             say!("Joined {url} as {} ({}).\nThis repo now uses the team board: file names, instructions, commands and summaries from agents are sent there.", text(&r, "name"), text(&r, "role"));
             Ok(())
         }
         Cmd::Leave => {
             let repo = here()?;
-            let config = Config::load(&repo).context("Not set up in this repo.")?;
+            let config = Config::need(&repo)?;
             Config { server: String::new(), ..config }.save(&repo)?;
             say!("This repo uses its own board on this computer again.");
             Ok(())
@@ -270,14 +273,15 @@ fn run(cmd: Cmd) -> Result<()> {
 /// Marks work as offered. The code itself is added only when the agent's own checkout is the one we are standing in.
 fn offer(repo: &Repo, link: &Link, agent: &str) -> Result<Value> {
     let d = link.call(None, Req::Agent { id: agent.into() })?;
-    let mine = text(&d["agent"], "branch") == repo.branch && text(&d["agent"], "host") == std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
+    // A board of one person is on this computer. Its name is not asked, because on a Mac it can change with the network.
+    let mine = text(&d["agent"], "branch") == repo.branch && (!link.is_team() || text(&d["agent"], "host") == repo::computer());
     let (git, patch) = if mine { (repo.state(), mcp::safe_patch(repo)) } else { Default::default() };
     link.call(None, Req::Handoff { agent: agent.into(), note: HandoffNote::default(), git, patch })
 }
 
 fn configure(key: Option<String>, value: Option<String>) -> Result<()> {
     let repo = here()?;
-    let config = Config::load(&repo).context("Not set up in this repo yet. Run `lanewarden init`.")?;
+    let config = Config::need(&repo)?;
     let mut v = serde_json::to_value(&config)?;
     let Some(key) = key else {
         for (k, x) in v.as_object().into_iter().flatten().filter(|(k, _)| *k != "server") {

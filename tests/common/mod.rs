@@ -42,7 +42,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 impl World {
     pub fn bare() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("shop");
+        let repo = tmp.path().join("my shop"); // a space, as in many real folder names
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/cart.ts"), "export const cart = [];\n").unwrap();
         std::fs::write(repo.join("src/auth.ts"), "export const login = () => {};\n").unwrap();
@@ -89,6 +89,30 @@ impl World {
         let out = self.run(args);
         assert!(out.status.success(), "{args:?} failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    /// Runs the program on a computer that has only these programs. Git is one of them only when `git` is in the list.
+    /// The others are stand-ins that print the given text.
+    pub fn with_only(&self, programs: &[(&str, &str)], args: &[&str]) -> Output {
+        self.cmd(&self.repo).env("PATH", self.path_with(programs)).args(args).output().unwrap()
+    }
+
+    pub fn path_with(&self, programs: &[(&str, &str)]) -> std::ffi::OsString {
+        let bin = tempfile::Builder::new().prefix("bin").tempdir_in(self.tmp.path()).unwrap().keep();
+        let mut path = vec![bin.clone()];
+        for (name, says) in programs {
+            if *name == "git" {
+                let exe = format!("git{}", std::env::consts::EXE_SUFFIX);
+                path.push(std::env::split_paths(&std::env::var_os("PATH").unwrap()).find(|d| d.join(&exe).is_file()).unwrap());
+            } else if cfg!(windows) {
+                std::fs::write(bin.join(format!("{name}.cmd")), format!("@echo {says}\r\n")).unwrap();
+            } else {
+                std::fs::write(bin.join(name), format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+                #[cfg(unix)]
+                std::fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            }
+        }
+        std::env::join_paths(path).unwrap()
     }
 
     pub fn state(&self) -> Value {
@@ -255,4 +279,24 @@ pub fn no_html_from_text(js: &str) {
     for bad in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "srcdoc"] {
         assert!(!js.contains(bad), "{bad}");
     }
+}
+
+/// Talks to the MCP server like a coding tool does.
+pub fn mcp_call(w: &World, tool: &str, args: Value) -> Value {
+    let mut child = w.cmd(&w.repo).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for m in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
+    ] {
+        writeln!(stdin, "{m}").unwrap();
+    }
+    drop(stdin);
+    let out: Vec<Value> = BufReader::new(child.stdout.take().unwrap()).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
+    child.wait().unwrap();
+    assert_eq!(out.len(), 3, "a notification gets no answer: {out:?}");
+    assert!(out[1]["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
+    out[2]["result"].clone()
 }

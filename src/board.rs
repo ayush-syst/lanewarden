@@ -1,16 +1,18 @@
 //! The board: agents, claims, approvals and handoffs in one SQLite file.
 use crate::api::*;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crate::claims::{find_conflict, normalize, overlaps};
 use crate::secrets;
 use crate::types::{Claim, ClaimMode, Role, now_ms};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MINUTE: i64 = 60_000;
+/// How long to wait while another program uses the board file.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// An approval is only good for a while, so an old "yes" cannot be used days later.
 const APPROVAL_LIFE: i64 = 4 * 60 * MINUTE;
 const MAX_TEXT: usize = 8_000;
@@ -51,6 +53,21 @@ pub struct Who {
 
 pub struct Board {
     db: Mutex<Connection>,
+    path: PathBuf,
+}
+
+fn busy(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()) == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// Adds the next step for the person when the board file itself is the problem.
+fn explain(path: &Path, e: anyhow::Error) -> anyhow::Error {
+    use rusqlite::ErrorCode::*;
+    match e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()) {
+        Some(NotADatabase | DatabaseCorrupt) => anyhow::anyhow!("The board file is broken. Delete {} and run the command again. You get a new empty board. The old history is lost", path.display()),
+        Some(CannotOpen | ReadOnly | PermissionDenied) => e.context(format!("The board file {} cannot be written. Check that you may change files in this folder", path.display())),
+        _ => e,
+    }
 }
 
 /// The agent behind a request, as stored on the board.
@@ -64,13 +81,25 @@ struct Actor {
 
 impl Board {
     pub fn open(path: &Path) -> Result<Self> {
+        // Several agents can make a new board file at the same moment. SQLite then says "locked" at once, without the
+        // usual wait, and an agent without a board would edit freely. So wait here and try again.
+        let end = std::time::Instant::now() + WAIT;
+        loop {
+            match Self::open_file(path) {
+                Err(e) if busy(&e) && std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
+                other => return other.map_err(|e| explain(path, e)),
+            }
+        }
+    }
+
+    fn open_file(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;").context("the board file cannot be read")?;
-        let mut board = Board { db: Mutex::new(db) };
+        db.busy_timeout(WAIT)?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+        let mut board = Board { db: Mutex::new(db), path: path.into() };
         board.migrate()?;
         Ok(board)
     }
@@ -95,10 +124,18 @@ impl Board {
 
     pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let out = f(&tx)?;
-        tx.commit()?;
-        Ok(out)
+        let run = || {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let out = f(&tx)?;
+            tx.commit()?;
+            Ok(out)
+        };
+        run().map_err(|e| explain(&self.path, e))
+    }
+
+    /// The project that a board on this computer is about: the newest one in the file.
+    pub fn project(&self) -> Result<Option<String>> {
+        self.tx(|tx| Ok(tx.query_row("SELECT id FROM projects ORDER BY created_at DESC, rowid DESC LIMIT 1", [], |r| r.get(0)).optional()?))
     }
 
     /// Runs one request. Everything happens in a single database transaction, so two agents can never both win a claim.
@@ -754,6 +791,24 @@ fn similar(a: &str, b: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without the second try, one of eight was refused in every round.
+    #[test]
+    fn a04_many_programs_can_make_a_new_board_at_the_same_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..10 {
+            let path = dir.path().join(format!("{round}/board.db"));
+            let gate = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        gate.wait();
+                        Board::open(&path).unwrap().project().unwrap();
+                    });
+                }
+            });
+        }
+    }
 
     #[test]
     fn task_names() {

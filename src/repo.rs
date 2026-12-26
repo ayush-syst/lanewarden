@@ -1,5 +1,5 @@
 //! What we need to know about the Git repo we are running in.
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,7 +13,7 @@ pub struct Repo {
 }
 
 /// Runs a program without opening a console window on Windows.
-pub fn command(program: &str) -> Command {
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
@@ -22,8 +22,28 @@ pub fn command(program: &str) -> Command {
     c
 }
 
+/// Starts a tool of the person. On Windows, tools from npm are `.cmd` files, which only start by their full path.
+/// The command shell could find them too, but it looks in the project folder first, and a project is not trusted.
+pub fn tool<T>(program: &str, start: impl Fn(&Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    match start(Path::new(program)) {
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound => {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let found = std::env::split_paths(&path).filter(|d| d.is_absolute()).flat_map(|d| ["cmd", "bat"].map(|x| d.join(format!("{program}.{x}")))).find(|f| f.is_file());
+            found.map_or(Err(e), |f| start(&f))
+        }
+        other => other,
+    }
+}
+
+/// The name of this computer. A Mac tells it only through `hostname`.
+pub fn computer() -> String {
+    ["COMPUTERNAME", "HOSTNAME"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_else(|| {
+        command("hostname").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    })
+}
+
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = command("git").args(args).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0").output()?;
+    let out = command("git").args(args).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C").output()?;
     if !out.status.success() {
         bail!("git {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -31,14 +51,45 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 impl Repo {
-    /// `None` when `dir` is not inside a Git repo.
-    pub fn find(dir: &Path) -> Option<Repo> {
-        let out = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--git-dir"]).ok()?;
-        let mut lines = out.lines();
-        let (common, root, git_dir) = (lines.next()?, lines.next()?, lines.next()?);
+    /// The repo that `dir` is in. An error says what the person can do.
+    pub fn open(dir: &Path) -> Result<Repo> {
+        let out = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--git-dir"]).map_err(|e| {
+            if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                anyhow!("Git was not found. Install it from https://git-scm.com, open a new terminal and try again")
+            } else if e.to_string().contains("xcode-select") {
+                // A new Mac has a `git` that only says this.
+                anyhow!("Git is not installed on this Mac yet. Run `xcode-select --install`, open a new terminal and try again")
+            } else if e.to_string().contains("not a git repository") {
+                anyhow!("This folder is not a Git repo. Go to your project folder first. For a new project, run `git init` in it")
+            } else {
+                e.context("Git cannot use this folder")
+            }
+        })?;
+        let lines: Vec<&str> = out.lines().collect();
+        // A Git without this option (before 2.31) just prints it.
+        let [common, root, git_dir] = lines[..] else { bail!("This version of Git is too old. Get a new one from https://git-scm.com, open a new terminal and try again") };
         let head = std::fs::read_to_string(Path::new(git_dir).join("HEAD")).unwrap_or_default();
         let branch = head.trim().strip_prefix("ref: refs/heads/").map_or_else(|| "(no branch)".to_string(), String::from);
-        Some(Repo { common: common.into(), root: root.into(), branch })
+        Ok(Repo { common: common.into(), root: root.into(), branch })
+    }
+
+    /// The same, found without the help of Git: enough to read our settings and to warn the person when Git does not work.
+    pub fn without_git(dir: &Path) -> Option<Repo> {
+        let root = dir.ancestors().find(|d| d.join(".git").exists())?;
+        let git = root.join(".git");
+        // In a second worktree `.git` is a file with `gitdir: /project/.git/worktrees/name`.
+        let common = if git.is_dir() { git } else { Path::new(std::fs::read_to_string(git).ok()?.trim().strip_prefix("gitdir: ")?).ancestors().nth(2)?.into() };
+        Some(Repo { common, root: root.into(), branch: String::new() })
+    }
+
+    /// This checkout and all the others of the same repo that still exist.
+    pub fn worktrees(&self) -> Vec<PathBuf> {
+        let list = git(&self.root, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+        let others = list.split("\n\n").filter(|t| !t.lines().any(|l| l == "bare")).filter_map(|t| t.lines().next()?.strip_prefix("worktree ")).map(PathBuf::from);
+        let mut all = vec![self.root.clone()];
+        // For a submodule Git also lists its own inner folder. That is no checkout, so it has no `.git` in it.
+        all.extend(others.filter(|p| p.join(".git").exists() && real(p) != real(&self.root)));
+        all
     }
 
     pub fn data_dir(&self) -> PathBuf {

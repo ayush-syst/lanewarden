@@ -51,6 +51,6 @@ Press Ctrl+C in the black window to stop. You can delete the temporary folder.
 ## Questions people will ask
 
 - **"Is this not what Git does?"** Git tells you about the conflict after both agents did the work. This tells the second agent before it starts.
-- **"I use worktrees."** Good. Worktrees keep the folders apart, but the same file changed twice still has to be merged. Claims work across worktrees.
+- **"I use worktrees."** Good. Worktrees keep the folders apart, but the same file changed twice still has to be merged. Claims work across worktrees. Run `lanewarden init` again after you add one.
 - **"Can an agent get around it?"** Yes, if it tries hard. It prevents accidents. It is not a sandbox.
-- **"Do you see our code?"** Used alone, nothing leaves the computer. A team board gets file names, instructions, commands and summaries. Code goes there only in a handoff of work that is not committed.
+- **"Do you see our code?"** Used alone, nothing leaves the computer. A team board gets file names, instructions, commands and summaries. The README has the full list. Code goes there only in a handoff of work that is not committed.

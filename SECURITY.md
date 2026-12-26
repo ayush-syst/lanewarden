@@ -31,7 +31,7 @@ These are known limits, not bugs:
 
 ## What it stores and sends
 
-- The board is a file in your project's `.git/lanewarden` folder. It has instructions to agents, commands, file names, the end of test output and summaries. Anyone who can read your project folder can read it.
+- The board is a file in your project's `.git/lanewarden` folder. It has instructions to agents, commands, file names, the end of test output and summaries. Anyone who can read your project folder can read it. While a project is connected, the folder also has a copy of your old settings files, so that `lanewarden uninstall` can give them back.
 - Used alone, the program sends nothing. It has no usage tracking and does not look for updates.
 - `lanewarden packet --post` uses the `gh` tool to write a comment on your pull request. Only a person at a terminal can run it.
 - `lanewarden join` connects the project to your team's server. The [README](README.md#what-leaves-your-computer) lists what is sent. The access token is in `.lanewarden/credentials.json` in your home folder.

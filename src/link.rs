@@ -29,29 +29,57 @@ pub struct Config {
     pub approval_wait_secs: u64,
     /// Block actions when the board cannot be reached.
     pub strict: bool,
+    /// Set when the file could not be understood. Then nothing works until a person repairs it.
+    #[serde(skip)]
+    pub problem: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         use ApprovalAction::*;
-        Config { server: String::new(), approvals: "auto".into(), ask_for: vec![Push, Merge, Delete, Publish, Secret, Protected], on_conflict: "block".into(), claim_minutes: 30, approval_wait_secs: 300, strict: false }
+        Config { server: String::new(), approvals: "auto".into(), ask_for: vec![Push, Merge, Delete, Publish, Secret, Protected], on_conflict: "block".into(), claim_minutes: 30, approval_wait_secs: 300, strict: false, problem: String::new() }
     }
 }
 
 impl Config {
     pub fn load(repo: &Repo) -> Option<Config> {
-        let text = std::fs::read_to_string(repo.data_dir().join("config.json")).ok()?;
-        Some(serde_json::from_str(&text).unwrap_or_default())
+        let file = repo.data_dir().join("config.json");
+        let read = std::fs::read(&file);
+        if read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return None;
+        }
+        let bytes = read.as_deref().unwrap_or_default();
+        let parsed = match &read {
+            Ok(b) => serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b)).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        Some(parsed.unwrap_or_else(|e| Config {
+            // A typing mistake must not switch strict mode off, also not in a file with two bytes for each letter.
+            strict: String::from_utf8_lossy(bytes).replace(|c: char| c == '\0' || c.is_whitespace(), "").contains("\"strict\":true"),
+            problem: format!("{} has a mistake in it ({e}). Repair it, or run `lanewarden init` to get new settings", file.display()),
+            ..Config::default()
+        }))
+    }
+    /// For a person who wants to see or change settings.
+    pub fn need(repo: &Repo) -> Result<Config> {
+        let config = Config::load(repo).context("Not set up in this repo yet. Run `lanewarden init`.")?;
+        if config.problem.is_empty() { Ok(config) } else { bail!(config.problem) }
     }
     pub fn save(&self, repo: &Repo) -> Result<()> {
         std::fs::create_dir_all(repo.data_dir())?;
-        write_private(&repo.data_dir().join("config.json"), &serde_json::to_string_pretty(self)?)
+        write_private(&repo.data_dir().join("config.json"), serde_json::to_string_pretty(self)?)
     }
 }
 
 /// Team rules that travel with the repo. Agents need a yes to change this file.
-pub fn rules(repo: &Repo) -> Policy {
-    std::fs::read_to_string(repo.root.join(".lanewarden.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+pub fn rules(repo: &Repo) -> Result<Policy> {
+    let file = repo.root.join(".lanewarden.json");
+    match std::fs::read_to_string(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Policy::default()),
+        Err(e) => Err(e.into()),
+        Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(anyhow::Error::from),
+    }
+    .map_err(|e| anyhow::anyhow!("{} has a mistake in it, so the rules in it are off ({e}). Repair the file", file.display()))
 }
 
 /// Folder in the person's home for sign-in tokens.
@@ -63,7 +91,7 @@ pub fn home() -> Result<PathBuf> {
     Ok(Path::new(&home).join(".lanewarden"))
 }
 
-pub fn write_private(path: &Path, text: &str) -> Result<()> {
+pub fn write_private(path: &Path, text: impl AsRef<[u8]>) -> Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -74,9 +102,9 @@ pub fn write_private(path: &Path, text: &str) -> Result<()> {
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        std::io::Write::write_all(&mut o.open(&tmp)?, text.as_bytes())?;
+        std::io::Write::write_all(&mut o.open(&tmp)?, text.as_ref())?;
     }
-    std::fs::rename(&tmp, path)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     Ok(())
 }
 
@@ -87,7 +115,7 @@ fn tokens() -> BTreeMap<String, String> {
 pub fn save_token(server: &str, token: &str) -> Result<()> {
     let mut all = tokens();
     all.insert(server.into(), token.into());
-    write_private(&home()?.join("credentials.json"), &serde_json::to_string_pretty(&all)?)
+    write_private(&home()?.join("credentials.json"), serde_json::to_string_pretty(&all)?)
 }
 
 enum Target {
@@ -115,9 +143,14 @@ pub fn open_local(repo: &Repo) -> Result<(Board, Who)> {
 
 impl Link {
     pub fn open(repo: &Repo, config: &Config) -> Result<Link> {
-        let project = repo.project();
+        if !config.problem.is_empty() {
+            bail!(config.problem.clone());
+        }
+        let mut project = repo.project();
         let target = if config.server.is_empty() {
             let (board, who) = open_local(repo)?;
+            // A first commit or a new remote address changes the name that `project` finds. The board in this folder stays the same one.
+            project.id = board.project()?.unwrap_or(project.id);
             Target::Local(Box::new(board), who)
         } else {
             let token = tokens().get(&config.server).cloned().with_context(|| format!("not signed in to {}; run `lanewarden join` again", config.server))?;

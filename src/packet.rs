@@ -367,7 +367,7 @@ mod tests {
     /// `git stripspace` prints what it is given, so it shows that text goes in and comes back whole.
     #[test]
     fn talks_to_another_program() {
-        let repo = Repo::find(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let repo = Repo::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let body = json!({"body": "ünïcode \"quotes\" $(x) `y`\n".repeat(5000)});
         assert_eq!(run("git", &repo, &["stripspace"], Some(&body)).unwrap(), body);
         assert!(run("git", &repo, &["no-such-command"], None).unwrap_err().to_string().starts_with("GitHub said"));

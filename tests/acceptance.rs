@@ -229,7 +229,10 @@ fn a07_waiting_agent_continues_when_a_person_answers() {
 fn a07_agents_cannot_use_the_persons_commands() {
     let w = World::new();
     let a = w.agent("claude", "a");
-    for c in ["lanewarden approve 1", "lanewarden.exe  approve 1", "cd x && \"C:/bin/lanewarden.exe\" approve 1", "lanewarden config approvals here", "lanewarden uninstall", "lanewarden dashboard", "lanewarden release src --force", "sqlite3 .git/lanewarden/board.db 'delete from claims'"] {
+    for c in ["lanewarden approve 1", "lanewarden.exe  approve 1", "cd x && \"C:/bin/lanewarden.exe\" approve 1", "lanewarden config approvals here", "lanewarden uninstall", "lanewarden dashboard", "lanewarden release src --force",
+        // Ways to get a terminal without a person.
+        "script -q /dev/null lanewarden approve 1", "script -qec 'lanewarden approve 1' /dev/null", "winpty lanewarden approve 1", "Start-Process lanewarden -ArgumentList approve,1", "cmd /c start lanewarden approve 1", "python -c \"import pty; pty.spawn(['lanewarden','approve','1'])\"",
+        "sqlite3 .git/lanewarden/board.db 'delete from claims'"] {
         assert_eq!(a.bash(c).decision(), "deny", "{c}");
     }
     assert_eq!(a.bash("lanewarden status").decision(), "none");
@@ -297,27 +300,6 @@ fn a08_an_agent_can_write_its_own_handoff_note() {
     a.prompt("Fix the cart total");
     let r = mcp_call(&w, "handoff", json!({"agent_id": a.id(), "summary": "Half done", "next_steps": "Finish rounding", "open_questions": "Which currency?"}));
     assert!(r["content"][0]["text"].as_str().unwrap().contains("Which currency?"), "{r}");
-}
-
-/// Talks to the MCP server like a coding tool does.
-fn mcp_call(w: &World, tool: &str, args: Value) -> Value {
-    use std::io::{BufRead, Write};
-    let mut child = w.cmd(&w.repo).arg("mcp").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    for m in [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}}),
-    ] {
-        writeln!(stdin, "{m}").unwrap();
-    }
-    drop(stdin);
-    let out: Vec<Value> = std::io::BufReader::new(child.stdout.take().unwrap()).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
-    child.wait().unwrap();
-    assert_eq!(out.len(), 3, "a notification gets no answer: {out:?}");
-    assert!(out[1]["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
-    out[2]["result"].clone()
 }
 
 #[test]

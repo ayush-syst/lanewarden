@@ -1,7 +1,7 @@
 [package]
 name = "lanewarden"
 description = "One board for Claude Code and Codex: see, separate and review every coding agent"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 readme = "README.md"
